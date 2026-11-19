@@ -14,6 +14,7 @@ public class Test
     public string PartOfDMC { get; set; }
     public string Records { get; set; }
     public string WordsMatch { get; set; }
+    public string MoreThan50Percent { get; set; }
 }
 
 

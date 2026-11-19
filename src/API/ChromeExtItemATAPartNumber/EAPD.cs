@@ -7,10 +7,10 @@ namespace ChromeExtItemATAPartNumber
 {
     public class EAPD
     {
-        public string ItemNumber;
-        public string PartNumber;
-        public string PartDescription;
-        public string ATACode;
-        public string Quantity;
+        public string ItemNumber{ get; set; }
+        public string PartNumber{ get; set; }
+        public string PartDescription{ get; set; }
+        public string ATACode{ get; set; }
+        public string Quantity{ get; set; }
     }
 }

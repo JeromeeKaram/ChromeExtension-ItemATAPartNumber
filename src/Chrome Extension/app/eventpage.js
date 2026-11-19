@@ -61,158 +61,13 @@ chrome.contextMenus.onClicked.addListener(async function (clickData, tab) {
             fetch(url)
                 .then(response => response.json())
                 .then(result => {
-
-                    console.log(result);
-
-                    // Display data only when EM EIPD link is mapped
-                    if (!result.mapped_em_eipd_link) {
-                        alert({
-                            html: `
-                <div style="
-                    font-family: Arial, Helvetica, sans-serif;
-                    padding: 20px;
-                    text-align: center;
-                    color: #d9534f;
-                    font-size: 16px;
-                ">
-                    EIPD link is not mapped for this task.
-                </div>
-            `
-                        });
-
-                        return;
-                    }
-
-                    let tableRows = "";
-
-                    if (result.partNumbers && result.partNumbers.length > 0) {
-                        result.partNumbers.forEach(row => {
-                            tableRows += `
-                <tr>
-                    <td style="text-align:center;font-weight:700; color:#000;">${row.ItemNumber}</td>
-                    <td style="text-align:center;">${row.PartNumber}</td>
-                    <td>${row.PartDescription}</td>
-		            <td>${row.Quantity}</td>
-                </tr>
-            `;
-                        });
-                    }
-                    else {
-                        tableRows = `
-                <tr>
-                    <td colspan="4" style="text-align:center; color:red;">
-                        Part Numbers Not Found
-                    </td>
-                </tr>
-            `;
-                    }
-
-
-
-                    alert({
-                        html: `
-<style>
-    body {
-        font-family: Arial, Helvetica, sans-serif;
-        margin: 10px;
-        background: #f7f7f7;
-        color: #333;
-    }
-
-    .info {
-        margin-bottom: 10px;
-        font-size: 14px;
-    }
-
-    .info b {
-        color: #111;
-    }
-
-    table {
-        width: 100%;
-        border-collapse: collapse;
-        background: white;
-        border-radius: 8px;
-        overflow: hidden;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.1);
-        font-size: 13px;
-    }
-
-    thead {
-        background: #2f5bea;
-        color: white;
-    }
-
-    th {
-    padding: 10px;
-    text-align: center;
-    border-bottom: 1px solid #eee;
-}
-
-td {
-    padding: 10px;
-    text-align: left;
-    border-bottom: 1px solid #eee;
-}
-
-    tbody tr:hover {
-        background: #f1f6ff;
-    }
-
-    .not-found {
-        color: #d9534f;
-        font-weight: bold;
-        padding: 12px;
-    }
-</style>
-
-<div class="info">
-    <b>Item Selected:</b> ${itemNumber}
-</div>
-
-<div class="info">
-    <b>ATA Code:</b> ${ataCode}
-</div>
-
-<div style="text-align:center; margin-bottom:15px;">
-    <img
-        src="${result.base64Image}"
-        alt="Diagram"
-        style="
-            max-width:100%;
-            max-height:300px;
-            border:1px solid #ccc;
-            border-radius:6px;
-            background:white;
-        "
-    />
-</div>
-
-
-<table>
-    <thead>
-        <tr>
-            <th>Item Number</th>
-            <th>Part Number</th>
-            <th>Part Description</th>
-	        <th>Quantity</th>
-        </tr>
-    </thead>
-    <tbody>
-        ${tableRows}
-    </tbody>
-</table>
-`
-                    });
-
-                })
-                .catch(err => {
+                    console.log("RESULT:", result);
+                    test(result, itemNumber, ataCode);
+                }).catch(err => {
 
                     alert("API Error: " + err.message);
-
                 });
         }
-
     }
     catch (e) {
 
@@ -263,6 +118,139 @@ async function alert({
                 resolve();
             }
         }
+    });
+}
+
+async function test(eipdLookUpResult, itemNumber, ataCode) {
+
+    console.log(eipdLookUpResult);
+
+    //const returnedItems = result;
+
+    if (!eipdLookUpResult.length) {
+        await alert({
+            html: "<div>No results found.</div>"
+        });
+        return;
+    }
+
+    let allContent = "";
+
+    for (const item of eipdLookUpResult) {
+
+        let tableRows = "";
+
+        const parts = item.PartNumbers || item.partNumbers || [];
+
+        if (parts.length > 0) {
+
+            parts.forEach(part => {
+
+                tableRows += `
+                    <tr>
+                        <td style="text-align:center;font-weight:bold;">
+                            ${part.ItemNumber || ""}
+                        </td>
+                        <td style="text-align:center;">
+                            ${part.PartNumber || ""}
+                        </td>
+                        <td>
+                            ${part.PartDescription || ""}
+                        </td>
+                        <td style="text-align:center;">
+                            ${part.Quantity || ""}
+                        </td>
+                    </tr>
+                `;
+            });
+
+        } else {
+
+            tableRows = `
+                <tr>
+                    <td colspan="4" style="text-align:center;color:red;">
+                        Part Numbers Not Found
+                    </td>
+                </tr>
+            `;
+        }
+
+        const resultAtaCode =
+            parts?.[0]?.ATACode ||
+            item.ATACode ||
+            ataCode ||
+            "";
+
+        const imageHtml = item.Base64Image
+            ? `
+                <div style="text-align:center;margin-bottom:15px;">
+                    <img
+                        src="${item.Base64Image}"
+                        style="
+                            max-width:100%;
+                            max-height:300px;
+                            border:1px solid #ccc;
+                            border-radius:6px;
+                        "
+                    />
+                </div>
+            `
+            : "";
+
+        allContent += `
+            <div style="
+                margin-bottom:30px;
+                padding-bottom:20px;
+                border-bottom:2px solid #ddd;
+            ">
+
+                <div style="margin-bottom:10px;">
+                    <b>Selected Item:</b> ${itemNumber}
+                </div>
+
+                <div style="margin-bottom:10px;">
+                    <b>ATA Code:</b> ${resultAtaCode}
+                </div>
+
+                ${imageHtml}
+
+                <table style="
+                    width:100%;
+                    border-collapse:collapse;
+                    margin-top:10px;
+                ">
+                    <thead>
+                        <tr style="
+                            background:#2f5bea;
+                            color:white;
+                        ">
+                            <th style="padding:8px;border:1px solid #ddd;">Item Number</th>
+                            <th style="padding:8px;border:1px solid #ddd;">Part Number</th>
+                            <th style="padding:8px;border:1px solid #ddd;">Part Description</th>
+                            <th style="padding:8px;border:1px solid #ddd;">Quantity</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${tableRows}
+                    </tbody>
+                </table>
+
+            </div>
+        `;
+    }
+
+    console.log("Tables created:", eipdLookUpResult.length);
+
+    await alert({
+        html: `
+            <div style="
+                max-height:700px;
+                overflow-y:auto;
+                padding:10px;
+            ">
+                ${allContent}
+            </div>
+        `
     });
 }
 

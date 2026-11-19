@@ -1,11 +1,13 @@
 ﻿using ChromeExtItemATAPartNumber.Models;
 using HtmlAgilityPack;
 using Microsoft.Ajax.Utilities;
+using OfficeOpenXml;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Mvc;
@@ -100,112 +102,95 @@ namespace ChromeExtItemATAPartNumber.Controllers
         {
             try
             {
-                //http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1100G-B-72-21-00-02A-530A-B.html (Engine Manual)
-                //http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1100G-B-72-21-00-02A-941A-D.html (EIPD)
-
-                string folderUrl = pageUrl.Substring(0, pageUrl.LastIndexOf('/') + 1); //http://127.0.0.1:8000/PW1000G-77445-19453-00/
-
-                // Get filename from URL
-                string fileName = Path.GetFileName(new Uri(pageUrl).AbsolutePath);
-
-                // Remove .html extension
-                string dmc = Path.GetFileNameWithoutExtension(fileName);
-
-                var eipdUrl = $"{folderUrl}/{EIPD_PAGE}"; //var eipdUrl = "http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1000G-77445-16995-00.html";
-
-                var dmcs = await FindDMCStringsAsync(eipdUrl);
-
-                var match = Regex.Match(dmc, @"([A-Za-z]-\d{2}-\d{2}-\d{2})");
-                //input  = PW1100G-B-72-21-00-05A-941A-D
-                //output = B-72-21-00
-
-                if (match.Success)
+                if (string.IsNullOrWhiteSpace(pageUrl))
                 {
-                    string value = match.Groups[1].Value;
+                    return Json(new { error = "The EM page URL is required." }, JsonRequestBehavior.AllowGet);
+                }
 
-                    var findAll = dmcs.Where(d => d.DMC.Contains(value)).ToList();
+                if (string.IsNullOrWhiteSpace(itemNumber))
+                {
+                    return Json(new { error = "The selected part number is required." }, JsonRequestBehavior.AllowGet);
+                }
 
-                    var dmcTitleWords = dmcTitle
-    .ToLower()
-    .Split(new[] { ' ' })
-    .Where(w => !string.IsNullOrWhiteSpace(w))
-    .ToArray();
+                var emDmc = Path.GetFileNameWithoutExtension(
+                    new Uri(pageUrl).AbsolutePath);
 
-                    var bestMatch = findAll
-                        .Select(item => new
-                        {
-                            Item = item,
-                            MatchCount = item.DMCTitle
-                                .ToLower()
-                                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                                .Count(word => dmcTitleWords.Contains(word))
-                        })
-                        .OrderByDescending(x => x.MatchCount)
-                        .First();
+                var folderUrl = pageUrl.Substring(
+                    0,
+                    pageUrl.LastIndexOf('/') + 1);
 
-                    var partNumbers = new List<EAPD>();
-                    var base64Image = "";
-                    var mapped_em_eipd_link = false;
+                //emDmc = "PW1100G-B-72-00-42-02A-720A-B";//TODO : Remove this line after testing
+                var chartRows = ReadLChartRows(emDmc);
 
-                    if (bestMatch == null || bestMatch.MatchCount == 0)
-                    {
-                        // No meaningful match found
-                        mapped_em_eipd_link = false;
-                    }
-                    else
-                    {
-                        var matchedItem = bestMatch.Item;
-                        mapped_em_eipd_link = true;
-
-                        var partNumberPageURl = $"{folderUrl}{matchedItem.DMC}";//var partNumberPageURl = "http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1100G-B-73-21-64-01A-941A-D.html";
-                        partNumbers = await FindPartNumbersByNameAsync(partNumberPageURl, itemNumber);
-                        base64Image = await GetBase64ImageString(partNumberPageURl);
-                    }
-
+                if (chartRows.Count == 0)
+                {
                     return Json(new
                     {
-                        mapped_em_eipd_link,
-                        partNumbers,
-                        base64Image,
+                        mapped_em_eipd_link = false,
+                        partNumbers = new List<EAPD>(),
+                        base64Image = "",
+                        error = "No matching DMC was found in Column H of the L-Chart."
                     }, JsonRequestBehavior.AllowGet);
                 }
-                else
+
+                var eipdIndexUrl = new Uri(
+                    new Uri(folderUrl),
+                    EIPD_PAGE).AbsoluteUri;
+
+                var eipdDMCs = await FindDMCStringsAsync(eipdIndexUrl);
+
+                var em_eipd_mapped_PageUrls = await FindEipdPageUrlsByAtaAsync(eipdIndexUrl, eipdDMCs, chartRows.Select(row => row.ATANumber));
+
+                
+
+                var eipdLookUpResults = new List<EipdLookupResult>();
+
+                foreach (var eipdPageUrl in em_eipd_mapped_PageUrls)
                 {
-                    return Json(new { error = "DMC pattern not found in the URL." }, JsonRequestBehavior.AllowGet);
+                    var eipdLookUpResult = new EipdLookupResult();
+                    var base64Image = "";
+                    var partNumbers = new List<EAPD>();
+
+                    var matches = await FindPartNumbersByNameAsync(
+                        eipdPageUrl,
+                        itemNumber);
+
+                    //if (matches.Count == 0)
+                    //{
+                    //    continue;
+                    //}
+
+                    var ataNumber = chartRows
+                        .Select(row => row.ATANumber)
+                        .FirstOrDefault(ata => IsAtaMatch(eipdPageUrl, ata));
+
+                    foreach (var partNumber in matches)
+                    {
+                        partNumber.ATACode = ataNumber ?? "";
+                        partNumbers.Add(partNumber);
+                    }
+
+                    base64Image = await GetBase64ImageString(eipdPageUrl);
+
+                    eipdLookUpResult.PartNumbers = matches;
+                    eipdLookUpResult.EIPDUrl = eipdPageUrl;
+                    eipdLookUpResult.Base64Image = base64Image;
+
+                    eipdLookUpResults.Add(eipdLookUpResult);
                 }
+
+                var result = Json( eipdLookUpResults, JsonRequestBehavior.AllowGet);
+                result.MaxJsonLength = int.MaxValue; // Set the maximum JSON length to the maximum value
+                return result;
             }
             catch (Exception ex)
             {
-                return Json(new { error = ex.Message }, JsonRequestBehavior.AllowGet);
+                return Json(new
+                {
+                    error = ex.Message
+                }, JsonRequestBehavior.AllowGet);
             }
         }
-
-        //public static List<string> GetSearchPatterns(string input)
-        //{
-        //    var result = new List<string> { input };
-
-        //    // Capture: prefix + number + suffix
-        //    var match = Regex.Match(input, @"^(.*-)(\d+)([A-Za-z]+)$");
-
-        //    if (match.Success)
-        //    {
-        //        string prefix = match.Groups[1].Value;
-        //        int number = int.Parse(match.Groups[2].Value);
-        //        string suffix = match.Groups[3].Value;
-
-        //        // Previous
-        //        if (number > 1)
-        //            result.Add($"{prefix}{number - 1:D2}{suffix}");
-
-        //        // Next
-        //        result.Add($"{prefix}{number + 1:D2}{suffix}");
-
-        //        // Base value
-        //        result.Add(prefix.TrimEnd('-'));
-        //    }
-
-        //    return result;
-        //}
 
         private async Task<string> GetBase64ImageString(string eipdUrl)
         {
@@ -243,101 +228,6 @@ namespace ChromeExtItemATAPartNumber.Controllers
 
             return "";
         }
-
-        //private async Task<List<EAPD>> FindPartNumbersByNumberAsync(string pageUrl, string itemNumber)
-        //{
-        //    HttpClient client = new HttpClient();
-        //    string html = await client.GetStringAsync(pageUrl);
-        //    var matchedPartNumbers = new List<EAPD>();
-        //    HtmlDocument doc = new HtmlDocument();
-        //    doc.LoadHtml(html);
-
-        //    // Select table by class (all 4 class names included)
-        //    var table = doc.DocumentNode.SelectSingleNode(
-        //        "//table[contains(@class,'ipcTable') and contains(@class,'rowHoverIncludeApplic') and contains(@class,'setFixedHeaderEnabled')]"
-        //    );
-
-        //    if (table != null)
-        //    {
-        //        var rows = table.SelectNodes(".//tr");
-
-        //        if (rows != null)
-        //        {
-        //            foreach (var row in rows)
-        //            {
-        //                // first column
-        //                var firstCell = row.SelectSingleNode("./td[1]/span[last()]");
-
-        //                if (firstCell != null)
-        //                {
-        //                    string itemNumberSelected = firstCell?.InnerText.Trim();
-
-        //                    if (!string.IsNullOrWhiteSpace(itemNumberSelected))
-        //                    {
-        //                        // Matches:
-        //                        // 10A, 10B, 10C, 10 AA, 10CC, etc.
-        //                        string pattern = $"^{Regex.Escape(itemNumber.Trim())}\\s*[A-Za-z]+$";
-
-        //                        if (Regex.IsMatch(itemNumberSelected, pattern, RegexOptions.IgnoreCase))
-        //                        {
-        //                            // third column - part number
-        //                            var partNumber3rdCell = row.SelectSingleNode("./td[contains(@class,'comPart')]//a");
-        //                            var partNumber3rdCellText = partNumber3rdCell?.InnerText.Trim();
-        //                            partNumber3rdCellText = partNumber3rdCellText.Replace("â€¢", "").Replace("Â", "");
-
-        //                            string partDescription4thText = "";
-
-        //                            var partDescription4thCell = row.SelectSingleNode("./td[contains(@class,'comDesc')]");
-
-        //                            string partDescription4thHtml = "";
-
-        //                            if (partDescription4thCell != null)
-        //                            {
-        //                                var clone = partDescription4thCell.Clone();
-
-        //                                // Remove hyperlinks but keep their text
-        //                                foreach (var link in clone.SelectNodes(".//a") ?? Enumerable.Empty<HtmlNode>())
-        //                                {
-        //                                    link.ParentNode.ReplaceChild(
-        //                                        HtmlTextNode.CreateNode(link.InnerText),
-        //                                        link
-        //                                    );
-        //                                }
-
-        //                                // ✅ PUT IT HERE (before InnerHtml extraction)
-        //                                var indentureNode = clone.SelectSingleNode(".//span[contains(@class,'indenturePartCell')]");
-        //                                if (indentureNode != null)
-        //                                {
-        //                                    indentureNode.Remove();
-        //                                }
-
-        //                                partDescription4thHtml = HtmlEntity.DeEntitize(clone.InnerHtml)
-        //                                                            .Replace("&nbsp;", " ")
-        //                                                            .Replace("\u00A0", " ")
-        //                                                            .Replace("Â", " ");
-        //                            }
-
-        //                            Console.WriteLine("MATCH FOUND: " + itemNumberSelected);
-        //                            Console.WriteLine("SECOND COLUMN: " + partNumber3rdCellText);
-
-        //                            var eapd = new EAPD();
-        //                            eapd.ATACode = "";
-        //                            eapd.PartNumber = partNumber3rdCellText;
-        //                            eapd.ItemNumber = itemNumberSelected;
-        //                            eapd.PartDescription = partDescription4thHtml;
-        //                            matchedPartNumbers.Add(eapd);
-        //                        }
-        //                    }
-        //                }
-        //            }
-        //        }
-        //    }
-        //    else
-        //    {
-        //        return matchedPartNumbers;
-        //    }
-        //    return matchedPartNumbers;
-        //}
 
         private async Task<List<EAPD>> FindPartNumbersByNameAsync(string pageUrl, string itemName)
         {
@@ -522,5 +412,168 @@ namespace ChromeExtItemATAPartNumber.Controllers
         //    // C + first 3 numeric blocks
         //    return $"{parts[1]}-{parts[2]}-{parts[3]}-{parts[4]}";
         //}
+
+        private List<LChartRow> ReadLChartRows(string eipdDMC)
+        {
+            var chartPath = Server.MapPath("~/LChart_11_Nov_2026.xlsx");
+
+            if (!System.IO.File.Exists(chartPath))
+            {
+                throw new FileNotFoundException(
+                    "The L-Chart workbook was not found.",
+                    chartPath);
+            }
+
+            var rows = new List<LChartRow>();
+
+            using (var package = new ExcelPackage(new FileInfo(chartPath)))
+            {
+                //emDmc = "PW1100G-B-72-00-42-02A-720A-B";//TODO : Remove this line after testing
+                string code = eipdDMC.Split('-')[6]; // 720A
+
+                var worksheet = (code.StartsWith("7") ||
+                                 code.StartsWith("3") ||
+                                 code.StartsWith("9"))
+                    ? package.Workbook.Worksheets["ASSEMBLY PARTS SHEET"]   // First sheet
+                    : package.Workbook.Worksheets["DISASSEMBLY PARTS SHEET"];  // Second sheet
+
+                //var worksheet = package.Workbook.Worksheets.FirstOrDefault();
+
+                if (worksheet == null || worksheet.Dimension == null)
+                {
+                    return rows;
+                }
+
+                for (var row = 7; row <= worksheet.Dimension.End.Row; row++)
+                {
+                    // Column H: DMC
+                    var chartDmc = worksheet.Cells[row, 8].Text.Trim();
+
+                    // Column J: ATA Number
+                    var ataNumber = worksheet.Cells[row, 10].Text.Trim();
+
+                    if (string.IsNullOrWhiteSpace(chartDmc) ||
+                        string.IsNullOrWhiteSpace(ataNumber))
+                    {
+                        continue;
+                    }
+
+                    // Ignore the header row.
+                    if (chartDmc.Equals("DMC", StringComparison.OrdinalIgnoreCase) ||
+                        ataNumber.Equals("ATA", StringComparison.OrdinalIgnoreCase) ||
+                        ataNumber.IndexOf("ATA", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        continue;
+                    }
+
+                    if (IsDmcMatch(chartDmc, eipdDMC) &&
+                        !rows.Any(row1 => row1.ATANumber.Equals(
+                            ataNumber,
+                            StringComparison.OrdinalIgnoreCase)))
+                    {
+                        rows.Add(new LChartRow
+                        {
+                            DMC = chartDmc,
+                            ATANumber = ataNumber
+                        });
+                    }
+                }
+            }
+
+            return rows
+                .GroupBy(row => row.ATANumber, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .ToList();
+        }
+
+        private Task<List<string>> FindEipdPageUrlsByAtaAsync(
+            string eipdIndexUrl,
+            List<DMCT> eipdDMCs,
+            IEnumerable<string> ataNumbers)
+        {
+            var pageUrls = new HashSet<string>(
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var eipdDmc in eipdDMCs ?? new List<DMCT>())
+            {
+                if (eipdDmc.DMC.Contains("PW1100G-C"))
+                {
+                    continue;
+                }
+
+                if (eipdDmc == null ||
+                    string.IsNullOrWhiteSpace(eipdDmc.DMC))
+                {
+                    continue;
+                }
+
+                if (!ataNumbers.Any(ata => IsAtaMatch(eipdDmc.DMC, ata)))
+                {
+                    continue;
+                }
+
+                var href = eipdDmc.DMC.EndsWith(
+                    ".html",
+                    StringComparison.OrdinalIgnoreCase)
+                    ? eipdDmc.DMC
+                    : eipdDmc.DMC + ".html";
+
+                var pageUrl = new Uri(
+                    new Uri(eipdIndexUrl),
+                    href).AbsoluteUri;
+
+                pageUrls.Add(pageUrl);
+            }
+
+            return Task.FromResult(pageUrls.ToList());
+        }
+
+        private static bool IsDmcMatch(string chartDmc, string emDmc)
+        {
+            var normalizedChartDmc = NormalizeCode(chartDmc);
+            var normalizedEmDmc = NormalizeCode(emDmc);
+
+            return normalizedChartDmc.Equals(
+                       normalizedEmDmc,
+                       StringComparison.OrdinalIgnoreCase) ||
+                   normalizedEmDmc.IndexOf(
+                       normalizedChartDmc,
+                       StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   normalizedChartDmc.IndexOf(
+                       normalizedEmDmc,
+                       StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsAtaMatch(string value, string ataNumber)
+        {
+            var normalizedValue = NormalizeCode(value);
+            var normalizedAta = NormalizeCode(ataNumber);
+
+            return !string.IsNullOrWhiteSpace(normalizedAta) &&
+                   normalizedValue.IndexOf(
+                       normalizedAta,
+                       StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string NormalizeCode(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return "";
+            }
+
+            return new string(
+                value
+                    .Where(char.IsLetterOrDigit)
+                    .ToArray())
+                .ToUpperInvariant();
+        }
+
+        private sealed class LChartRow
+        {
+            public string DMC { get; set; }
+
+            public string ATANumber { get; set; }
+        }
     }
 }

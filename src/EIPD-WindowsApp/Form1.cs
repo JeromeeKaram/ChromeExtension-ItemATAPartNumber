@@ -6,6 +6,7 @@ using System.ComponentModel;
 using System.Data;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Policy;
@@ -27,7 +28,6 @@ namespace EIPD_WindowsApp
         {
             try
             {
-
                 progressBar1.Style = ProgressBarStyle.Marquee;
                 progressBar1.MarqueeAnimationSpeed = 30;
                 progressBar1.Visible = true;
@@ -39,18 +39,17 @@ namespace EIPD_WindowsApp
 
                 await Task.Run(async () =>
                 {
-
-                    var columnNames = new List<string>() { "SERIES", "DMC", "Title", "EIPD_Match", "EIPD_MatchTitle", "Attempt", "PartOfDMC", "Records", "WordsMatched" };
+                    var columnNames = new List<string>() { "SERIES", "DMC", "Title", "EIPD_Match", "EIPD_MatchTitle", "Attempt", "PartOfDMC", "Records", "WordsMatched", "MoreThan50%" };
 
                     var excelInstance = ExcelUtility.CreateExcelWithColumns("D:\\test1213456.xlsx", columnNames, "Test");
 
-                    var lstmodsEM = extract_task(engineManualLink);
+                    var lstEMMods = extract_task(engineManualLink);
 
                     var eipdDMCs = await FindDMCStringsAsync(txtEIPDLink.Text);
 
-                    foreach (ModuleInfo mod in lstmodsEM)
+                    foreach (var mod in lstEMMods)
                     {
-                        foreach (TaskInfo task in mod.m_lstTasks)
+                        foreach (var task in mod.m_lstTasks)
                         {
                             //fileNamesEms.Add(task.m_sHtmlLink);
                             var engineManualItem = new Test();
@@ -58,7 +57,13 @@ namespace EIPD_WindowsApp
                             var pageHeader = GetEngineManualPageTitle(txtEngineManual.Text, task.m_sHtmlLink);
                             task.m_sTitle = pageHeader;
                             engineManualItem.Title = pageHeader;
+
                             engineManualItem.DMC = task.m_sHtmlLink;
+
+                            var split = engineManualItem.DMC.Split('.');
+
+                            //if (split[0] != $"PW1100G-B-72-31-70-00A-710A-B") continue;
+
                             engineManualItem.DMCLink = CreateLink(txtEngineManual.Text, task.m_sHtmlLink);
                             fileNamesEms.Add(engineManualItem);
                         }
@@ -70,7 +75,9 @@ namespace EIPD_WindowsApp
                         var emDMC = fileNamesEm.DMC.Split('.')[0];
                         var emDMCTitle = fileNamesEm.Title;
 
-                        //if (emDMC != "PW1100G-B-73-11-03-03A-421A-D") continue;
+                        //if (emDMC != "PW1100G-B-72-31-70-00A-710A-B") continue;
+
+                        File.WriteAllLines(@"D:\Titles.txt",eipdDMCs.Select(de => $"{de.DMC} | {de.DMCTitle}"));
 
                         var dmcVariants = GetDMCVariants(emDMC);
                         var (DMCT, attempt) = FindValidEIPDMatch(emDMC, dmcVariants, emDMCTitle, eipdDMCs);
@@ -83,10 +90,11 @@ namespace EIPD_WindowsApp
 
                             var parts = attempt.Split('|');
 
-                            fileNamesEm.Attempt = parts[0];
-                            fileNamesEm.PartOfDMC = parts[1];
-                            fileNamesEm.Records = parts[2];
-                            fileNamesEm.WordsMatch = parts[3];
+                            fileNamesEm.Attempt = parts.Length > 0 ? parts[0] : "";
+                            fileNamesEm.PartOfDMC = parts.Length > 1 ? parts[1] : "";
+                            fileNamesEm.Records = parts.Length > 2 ? parts[2] : "";
+                            fileNamesEm.WordsMatch = parts.Length > 3 ? parts[3] : "";
+                            fileNamesEm.MoreThan50Percent = parts.Length > 4 ? parts[4] : "";
                         }
                     }
 
@@ -120,54 +128,60 @@ namespace EIPD_WindowsApp
             return $"{folderUrl}{page}";
         }
 
-        private (DMCT, string) FindValidEIPDMatch(string dmc, List<string> dmcVariants, string emDMCTitle, List<DMCT> eipdDMCs)
+        private (DMCT, string) FindValidEIPDMatch(
+    string emDMC,
+    List<string> dmcVariants,
+    string emDMCTitle,
+    List<DMCT> eipdDMCs)
         {
-            string validEIPDMatch = "";
+            // Step 1 - Filter EIPDs by title match > 50%
+            var titleMatches = eipdDMCs
+                .Select(e => new
+                {
+                    Item = e,
+                    MatchPercentage = GetWordMatchPercentage(
+                        emDMCTitle,
+                        e.DMCTitle ?? string.Empty)
+                })
+                .Where(x => x.MatchPercentage > 50)
+                .OrderByDescending(x => x.MatchPercentage)
+                .ToList();
+
+            if (!titleMatches.Any())
+            {
+                return (null, "0|NoTitleMatch|0|0|NO");
+            }
+
+            // Step 2 - Check DMC variants within title matches
             int attempt = 0;
 
             foreach (var variant in dmcVariants)
             {
-                attempt = attempt + 1;
+                attempt++;
 
-                var findAll = eipdDMCs.Where(d => d.DMC.Contains(variant)).ToList();
+                var matchingRecords = titleMatches
+                    .Where(x => x.Item.DMC.Contains(variant))
+                    .OrderByDescending(x => x.MatchPercentage)
+                    .ToList();
 
-                if (!findAll.Any())
+                if (matchingRecords.Any())
                 {
-                    continue;
-                }
+                    var best = matchingRecords.First();
 
-                if (findAll.Count == 1)
-                {
-                    //validEIPDMatch = findAll[0].DMC;
-                    return (findAll[0], $"{attempt}|{variant}|1|0");
-                }
-                else
-                {
-                    var dmcTitleWords = emDMCTitle.ToLower().Split(new[] { ' ' }).Where(w => !string.IsNullOrWhiteSpace(w)).ToArray();
-
-                    var bestMatch = findAll
-                        .Select(item => new
-                        {
-                            Item = item,
-                            MatchCount = item.DMCTitle
-                                .ToLower()
-                                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                                .Count(word => dmcTitleWords.Contains(word))
-                        })
-                        .OrderByDescending(x => x.MatchCount)
-                        .First();
-
-                    if (bestMatch.MatchCount > 0)
-                    {
-                        return (bestMatch.Item, $"{attempt}|{variant}|{findAll.Count}|{bestMatch.MatchCount}");
-                    }
-                    else
-                    {
-                        continue;
-                    }
+                    return (
+                        best.Item,
+                        $"{attempt}|{variant}|{matchingRecords.Count}|{best.MatchPercentage:F2}|YES"
+                    );
                 }
             }
-            return (null, "-1");
+
+            // Step 3 - No DMC match found, return best title match
+            var bestTitleMatch = titleMatches.First();
+
+            return (
+                bestTitleMatch.Item,
+                $"0|NoDMCMatch|{titleMatches.Count}|{bestTitleMatch.MatchPercentage:F2}|YES"
+            );
         }
 
         private List<string> GetDMCVariants(string emDMC)
@@ -178,7 +192,7 @@ namespace EIPD_WindowsApp
             string[] parts = emDMC.Split('-');
 
             // Remove PW1100G, 941A and D
-            string[] dmcParts = parts.Skip(1).Take(parts.Length - 3).ToArray();
+            string[] dmcParts = parts.Skip(2).Take(parts.Length - 4).ToArray();
 
             // B-72-21-00-02A
             result.Add(string.Join("-", dmcParts));
@@ -351,8 +365,94 @@ namespace EIPD_WindowsApp
             return lst;
         }
 
+        public DMCT GetMatchingEipd(
+    string htmlTitle,
+    List<DMCT> eipds)
+        {
+            var titleMatches = eipds
+                .Select(e => new
+                {
+                    Item = e,
+                    MatchPercentage = GetWordMatchPercentage(
+                        htmlTitle,
+                        e.DMCTitle ?? "")
+                })
+                .Where(x => x.MatchPercentage > 50)
+                .OrderByDescending(x => x.MatchPercentage)
+                .ToList();
+
+            return titleMatches.FirstOrDefault()?.Item;
+        }
+
+        private double GetWordMatchPercentage(string title1, string title2)
+        {
+            if (string.IsNullOrWhiteSpace(title1) ||
+                string.IsNullOrWhiteSpace(title2))
+            {
+                return 0;
+            }
+
+            var words1 = NormalizeTitle(title1)
+    .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+    .Where(w => !IgnoreWords.Contains(w))
+    .Distinct()
+    .ToHashSet();
+
+            var words2 = NormalizeTitle(title2)
+                .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Where(w => !IgnoreWords.Contains(w))
+                .Distinct()
+                .ToHashSet();
+
+            int commonWords = words1.Intersect(words2).Count();
+
+            return (double)commonWords /
+                   Math.Max(words1.Count, words2.Count) * 100;
+        }
+
+        private static readonly HashSet<string> IgnoreWords =
+    new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+{
+    "assemble",
+    "assembly",
+    "install",
+    "installation",
+    "remove",
+    "removal",
+    "inspect",
+    "inspection",
+    "check",
+    "the",
+    "a",
+    "an",
+    "of",
+    "for",
+    "to"
+};
+
+        private string NormalizeTitle(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                return string.Empty;
+
+            title = title.ToLower();
+
+            title = title.Replace("(", " ")
+                         .Replace(")", " ");
+
+            title = Regex.Replace(title, @"\blpc\b", "low pressure compressor");
+            title = Regex.Replace(title, @"\bhpc\b", "high pressure compressor");
+            title = Regex.Replace(title, @"\bhpt\b", "high pressure turbine");
+            title = Regex.Replace(title, @"\blpt\b", "low pressure turbine");
+
+            title = Regex.Replace(title, @"[^\w\s\.]", " ");
+
+            return title;
+        }
+
         private void Form1_Load(object sender, EventArgs e)
         {
+            progressBar1.Visible  = false;
 #if DEBUG
             txtEIPDLink.Text = "http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1000G-77445-16995-00.html";
             txtEngineManual.Text = "http://127.0.0.1:8000/PW1000G-77445-19453-00/PW1000G-77445-16992-00.html";
