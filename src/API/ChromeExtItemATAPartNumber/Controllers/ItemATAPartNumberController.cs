@@ -120,9 +120,9 @@ namespace ChromeExtItemATAPartNumber.Controllers
                     pageUrl.LastIndexOf('/') + 1);
 
                 //emDmc = "PW1100G-B-72-00-42-02A-720A-B";//TODO : Remove this line after testing
-                var chartRows = ReadLChartRows(emDmc);
+                var lChartRows = ReadLChartRows(emDmc);
 
-                if (chartRows.Count == 0)
+                if (lChartRows.Count == 0)
                 {
                     return Json(new
                     {
@@ -139,9 +139,7 @@ namespace ChromeExtItemATAPartNumber.Controllers
 
                 var eipdDMCs = await FindDMCStringsAsync(eipdIndexUrl);
 
-                var em_eipd_mapped_PageUrls = await FindEipdPageUrlsByAtaAsync(eipdIndexUrl, eipdDMCs, chartRows.Select(row => row.ATANumber));
-
-                
+                var em_eipd_mapped_PageUrls = await FindEipdPageUrlsByAtaAsync(eipdIndexUrl, eipdDMCs, lChartRows.Select(row => row.ATANumber));
 
                 var eipdLookUpResults = new List<EipdLookupResult>();
 
@@ -155,12 +153,12 @@ namespace ChromeExtItemATAPartNumber.Controllers
                         eipdPageUrl,
                         itemNumber);
 
-                    //if (matches.Count == 0)
-                    //{
-                    //    continue;
-                    //}
+                    if (matches.Count == 0)
+                    {
+                        continue;
+                    }
 
-                    var ataNumber = chartRows
+                    var ataNumber = lChartRows
                         .Select(row => row.ATANumber)
                         .FirstOrDefault(ata => IsAtaMatch(eipdPageUrl, ata));
 
@@ -174,7 +172,7 @@ namespace ChromeExtItemATAPartNumber.Controllers
 
                     eipdLookUpResult.PartNumbers = matches;
                     eipdLookUpResult.EIPDUrl = eipdPageUrl;
-                    eipdLookUpResult.Base64Image = base64Image;
+                    //eipdLookUpResult.Base64Image = base64Image;
 
                     eipdLookUpResults.Add(eipdLookUpResult);
                 }
@@ -576,4 +574,5 @@ namespace ChromeExtItemATAPartNumber.Controllers
             public string ATANumber { get; set; }
         }
     }
-}
+} 
+                           
