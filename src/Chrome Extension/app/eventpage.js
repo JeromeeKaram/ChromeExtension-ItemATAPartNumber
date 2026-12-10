@@ -134,7 +134,24 @@ async function test(eipdLookUpResult, itemNumber, ataCode) {
         return;
     }
 
-    let allContent = "";
+    let allContent = `
+<style>
+table {
+    font-size: 11px;
+    font-family: Arial, sans-serif;
+}
+
+th, td {
+    border: 1px solid #ddd;
+    padding: 4px;
+}
+
+th {
+    background: #2f5bea;
+    color: white;
+}
+</style>
+`;
 
     for (const item of eipdLookUpResult) {
 
@@ -148,18 +165,18 @@ async function test(eipdLookUpResult, itemNumber, ataCode) {
 
                 tableRows += `
                     <tr>
-                        <td style="text-align:center;font-weight:bold;">
-                            ${part.ItemNumber || ""}
-                        </td>
-                        <td style="text-align:center;">
-                            ${part.PartNumber || ""}
-                        </td>
-                        <td>
-                            ${part.PartDescription || ""}
-                        </td>
-                        <td style="text-align:center;">
-                            ${part.Quantity || ""}
-                        </td>
+                        <td style="text-align:center;font-weight:bold;border:1px solid #ddd;padding:8px;">
+   ${part.ItemNumber || ""}
+ </td>
+ <td style="text-align:center;border:1px solid #ddd;padding:8px;">
+   ${part.PartNumber || ""}
+ </td>
+ <td style="border:1px solid #ddd;padding:8px;">
+   ${part.PartDescription || ""}
+ </td>
+ <td style="text-align:center;border:1px solid #ddd;padding:8px;">
+   ${part.Quantity || ""}
+ </td>
                     </tr>
                 `;
             });
@@ -199,18 +216,15 @@ async function test(eipdLookUpResult, itemNumber, ataCode) {
 
         allContent += `
             <div style="
-                margin-bottom:30px;
+                margin-bottom:10px;
                 padding-bottom:20px;
-                border-bottom:2px solid #ddd;
             ">
 
                 <div style="margin-bottom:10px;">
-                    <b>Selected Item:</b> ${itemNumber}
-                </div>
-
-                <div style="margin-bottom:10px;">
-                    <b>ATA Code:</b> ${resultAtaCode}
-                </div>
+    <b>Selected Item:</b> ${itemNumber}
+    <span style="display:inline-block; width:50px;"></span>
+    <b>ATA Code:</b> ${resultAtaCode}
+</div>
 
                 ${imageHtml}
 
@@ -243,14 +257,16 @@ async function test(eipdLookUpResult, itemNumber, ataCode) {
 
     await alert({
         html: `
-            <div style="
-                max-height:700px;
-                overflow-y:auto;
-                padding:10px;
-            ">
-                ${allContent}
-            </div>
-        `
+ <div style="
+ max-height:700px;
+ overflow-y:auto;
+ padding:2px;
+ font-size:12px;
+ font-family:Arial, sans-serif;
+ ">
+ ${allContent}
+ </div>
+ `
     });
 }
 

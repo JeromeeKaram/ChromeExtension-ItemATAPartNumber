@@ -177,7 +177,7 @@ namespace ChromeExtItemATAPartNumber.Controllers
                     eipdLookUpResults.Add(eipdLookUpResult);
                 }
 
-                var result = Json( eipdLookUpResults, JsonRequestBehavior.AllowGet);
+                var result = Json(eipdLookUpResults, JsonRequestBehavior.AllowGet);
                 result.MaxJsonLength = int.MaxValue; // Set the maximum JSON length to the maximum value
                 return result;
             }
@@ -413,18 +413,20 @@ namespace ChromeExtItemATAPartNumber.Controllers
 
         private List<LChartRow> ReadLChartRows(string eipdDMC)
         {
-            var chartPath = Server.MapPath("~/LChart_11_Nov_2026.xlsx");
+            //var lChartPath = Server.MapPath("~/LChart_11_Nov_2026.xlsx");
 
-            if (!System.IO.File.Exists(chartPath))
+            string lChartPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin", "LChart_11_Nov_2026.xlsx");
+
+            if (!System.IO.File.Exists(lChartPath))
             {
                 throw new FileNotFoundException(
                     "The L-Chart workbook was not found.",
-                    chartPath);
+                    lChartPath);
             }
 
             var rows = new List<LChartRow>();
 
-            using (var package = new ExcelPackage(new FileInfo(chartPath)))
+            using (var package = new ExcelPackage(new FileInfo(lChartPath)))
             {
                 //emDmc = "PW1100G-B-72-00-42-02A-720A-B";//TODO : Remove this line after testing
                 string code = eipdDMC.Split('-')[6]; // 720A
@@ -574,5 +576,4 @@ namespace ChromeExtItemATAPartNumber.Controllers
             public string ATANumber { get; set; }
         }
     }
-} 
-                           
+}
